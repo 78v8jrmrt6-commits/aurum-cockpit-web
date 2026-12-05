@@ -155,7 +155,7 @@
         </article>
         <article class="card">
           <div class="label">Режим</div>
-          <div class="value">Только просмотр</div>
+          <div class="value">Защищённое управление</div>
         </article>
       </div>
     </section>
@@ -300,7 +300,9 @@
     async function refreshControlStatus() {
       if (refreshingControl || controlBusy) return;
       if (!sessionStorage.getItem(CONTROL_KEY_STORAGE)) {
-        controlUnavailable('Введите ключ из локального файла data/cockpit_control.key.');
+        controlUnavailable(
+          'Сейчас туннель read-only. После контролируемого перезапуска введите локальный ключ data/cockpit_control.key.'
+        );
         return;
       }
       refreshingControl = true;
