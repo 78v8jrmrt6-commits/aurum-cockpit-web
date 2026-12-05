@@ -133,6 +133,7 @@
     <p class="notice">
       Статус публичен. Для команд нужен локальный HMAC-ключ. Пауза и остановка запрещают новые
       сделки, но не отменяют уже открытую. «Остановить торговлю» не выключает службу.
+      Возобновление блокируется при активной защите: подтвердите её снятие локально.
     </p>
 
     <section aria-label="Состояние кабинета">
@@ -180,7 +181,8 @@
       <div id="controlMessage" role="status" aria-live="polite"></div>
       <p class="control-note">
         Ключ остаётся в памяти этой вкладки и не отправляется сайту или туннелю; передаются
-        только одноразовые HMAC-подписи. Не пересылайте ключ в чат.
+        только одноразовые HMAC-подписи. Не пересылайте ключ в чат. Resume проверяет режим
+        защиты; если защита активна или режим неизвестен, сначала снимите паузу локально.
       </p>
     </section>
 
@@ -269,6 +271,7 @@
       if (!response.ok) {
         const error = new Error(payload.error || 'Запрос управления отклонён.');
         error.status = response.status;
+        error.code = payload.code;
         throw error;
       }
       return payload;
@@ -289,11 +292,17 @@
     function showControlError(error) {
       const messages = {
         401: 'Ключ не принят. Проверьте локальный файл ключа.',
-        404: 'Bridge ещё не активирован; потребуется контролируемый перезапуск бота.',
-        409: 'Команда недоступна: процесс остановлен или запрос уже использован.',
+        404: 'Защищённый bridge недоступен.',
         429: 'Слишком много запросов. Подождите минуту и попробуйте снова.'
       };
-      controlUnavailable(messages[error.status] || error.message ||
+      const responseMessage = error.code === 'local_guard_ack_required'
+        ? 'Активна защитная пауза. Подтвердите её снятие локально перед возобновлением.'
+        : error.code === 'bot_stopped'
+          ? 'Процесс остановлен защитой; удалённое возобновление недоступно.'
+          : error.code === 'replayed_request'
+            ? 'Подпись уже использована. Повторите запрос.'
+            : '';
+      controlUnavailable(responseMessage || messages[error.status] || error.message ||
         'Туннель или bridge управления недоступен.');
     }
 
@@ -301,7 +310,7 @@
       if (refreshingControl || controlBusy) return;
       if (!sessionStorage.getItem(CONTROL_KEY_STORAGE)) {
         controlUnavailable(
-          'Сейчас туннель read-only. После контролируемого перезапуска введите локальный ключ data/cockpit_control.key.'
+          'Введите локальный ключ data/cockpit_control.key. Команды доступны только через HMAC bridge.'
         );
         return;
       }
