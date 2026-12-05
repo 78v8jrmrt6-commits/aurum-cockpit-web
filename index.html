@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>Аурум · кабинет</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #090a0b;
+      --panel: #12130f;
+      --border: #383321;
+      --gold: #d7b653;
+      --text: #eee9dc;
+      --muted: #9a9587;
+      --offline: #e4ba69;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      padding: 32px 18px;
+      background: radial-gradient(ellipse at 50% -15%, #282313 0, var(--background) 55%);
+      color: var(--text);
+      font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+
+    main { width: min(760px, 100%); margin: 0 auto; }
+    header { display: flex; align-items: center; gap: 14px; }
+
+    .mark {
+      display: grid;
+      width: 46px;
+      height: 46px;
+      place-items: center;
+      border: 1px solid #75632f;
+      color: var(--gold);
+      font: 24px Georgia, serif;
+    }
+
+    h1 { margin: 0; color: var(--gold); font: 700 25px Georgia, serif; }
+    .subtitle { color: var(--muted); font-size: 12px; }
+
+    .notice {
+      margin: 24px 0 16px;
+      padding: 13px 15px;
+      border-left: 2px solid var(--gold);
+      background: #17160f;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 14px;
+      padding: 14px 16px;
+      border: 1px solid #6f592d;
+      background: var(--panel);
+      color: var(--offline);
+      letter-spacing: .08em;
+    }
+
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+
+    .card {
+      min-height: 126px;
+      padding: 18px;
+      border: 1px solid var(--border);
+      background: linear-gradient(145deg, #171810, var(--panel));
+    }
+
+    .label { color: var(--muted); font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; }
+    .value { margin-top: 16px; color: var(--text); font: 24px/1.2 Georgia, serif; }
+    footer { margin-top: 28px; color: #777366; font-size: 11px; }
+
+    @media (max-width: 560px) {
+      body { padding: 22px 14px; }
+      .grid { grid-template-columns: 1fr; }
+      .card { min-height: 108px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="mark" aria-hidden="true">А</div>
+      <div>
+        <h1>Аурум</h1>
+        <div class="subtitle">Публичный кабинет · статическая версия</div>
+      </div>
+    </header>
+
+    <p class="notice">
+      Эта страница размещена отдельно от компьютера с ботом. Она не подключается к нему
+      и не показывает реальные данные.
+    </p>
+
+    <section aria-label="Состояние кабинета">
+      <div class="status" role="status" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <strong>НЕТ СВЯЗИ</strong>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <div class="label">Связь с компьютером</div>
+          <div class="value">Не подключено</div>
+        </article>
+        <article class="card">
+          <div class="label">Последний сигнал</div>
+          <div class="value">—</div>
+        </article>
+        <article class="card">
+          <div class="label">Время работы</div>
+          <div class="value">—</div>
+        </article>
+        <article class="card">
+          <div class="label">Режим</div>
+          <div class="value">Только просмотр</div>
+        </article>
+      </div>
+    </section>
+
+    <footer>Нет торговых данных, журналов, секретов или команд управления.</footer>
+  </main>
+</body>
+</html>
