@@ -133,7 +133,7 @@
     <p class="notice">
       Статус публичен. Для команд нужен локальный HMAC-ключ. Пауза и остановка запрещают новые
       сделки, но не отменяют уже открытую. «Остановить торговлю» не выключает службу.
-      Возобновление блокируется при активной защите: подтвердите её снятие локально.
+      Удалённое возобновление отключено: его нужно выполнять локально, чтобы не сбросить защиту.
     </p>
 
     <section aria-label="Состояние кабинета">
@@ -175,14 +175,16 @@
       </div>
       <div class="actions">
         <button id="pauseBot" type="button" disabled>Пауза</button>
-        <button id="resumeBot" type="button" disabled>Возобновить</button>
+        <button id="resumeBot" type="button" disabled title="Возобновление доступно только локально">
+          Возобновить локально
+        </button>
         <button id="stopBot" class="danger" type="button" disabled>Остановить торговлю</button>
       </div>
       <div id="controlMessage" role="status" aria-live="polite"></div>
       <p class="control-note">
         Ключ остаётся в памяти этой вкладки и не отправляется сайту или туннелю; передаются
-        только одноразовые HMAC-подписи. Не пересылайте ключ в чат. Resume проверяет режим
-        защиты; если защита активна или режим неизвестен, сначала снимите паузу локально.
+        только одноразовые HMAC-подписи. Не пересылайте ключ в чат. Удалённые pause/stop доступны;
+        resume намеренно отключён, так как legacy bot API может сбросить защитную точку отсчёта.
       </p>
     </section>
 
@@ -221,8 +223,7 @@
     function updateControlButtons() {
       document.getElementById('pauseBot').disabled =
         !controlReady || controlBusy || controlPaused || controlStopped;
-      document.getElementById('resumeBot').disabled =
-        !controlReady || controlBusy || !controlPaused || controlStopped;
+      document.getElementById('resumeBot').disabled = true;
       document.getElementById('stopBot').disabled =
         !controlReady || controlBusy || controlPaused || controlStopped;
     }
@@ -295,13 +296,11 @@
         404: 'Защищённый bridge недоступен.',
         429: 'Слишком много запросов. Подождите минуту и попробуйте снова.'
       };
-      const responseMessage = error.code === 'local_guard_ack_required'
-        ? 'Активна защитная пауза. Подтвердите её снятие локально перед возобновлением.'
-        : error.code === 'bot_stopped'
-          ? 'Процесс остановлен защитой; удалённое возобновление недоступно.'
-          : error.code === 'replayed_request'
-            ? 'Подпись уже использована. Повторите запрос.'
-            : '';
+      const responseMessage = error.code === 'resume_local_only'
+        ? 'Удалённое возобновление отключено. Возобновите торговлю локально.'
+        : error.code === 'replayed_request'
+          ? 'Подпись уже использована. Повторите запрос.'
+          : '';
       controlUnavailable(responseMessage || messages[error.status] || error.message ||
         'Туннель или bridge управления недоступен.');
     }
@@ -410,7 +409,6 @@
       controlUnavailable('Ключ удалён из памяти этой вкладки.');
     });
     document.getElementById('pauseBot').addEventListener('click', () => sendControlAction('pause'));
-    document.getElementById('resumeBot').addEventListener('click', () => sendControlAction('resume'));
     document.getElementById('stopBot').addEventListener('click', () => sendControlAction('stop'));
     refresh();
     refreshControlStatus();
