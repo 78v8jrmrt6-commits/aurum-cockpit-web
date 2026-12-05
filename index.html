@@ -78,6 +78,37 @@
       background: linear-gradient(145deg, #171810, var(--panel));
     }
 
+    .controls {
+      margin-top: 16px;
+      padding: 18px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+    }
+
+    .key-row, .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    .key-row input {
+      flex: 1 1 260px;
+      min-width: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      background: #090a0b;
+      color: var(--text);
+      font: inherit;
+    }
+    button {
+      padding: 10px 14px;
+      border: 1px solid #75632f;
+      background: transparent;
+      color: var(--gold);
+      font: inherit;
+      cursor: pointer;
+    }
+    button:disabled { cursor: not-allowed; opacity: .45; }
+    button.danger { border-color: #70433e; color: #df8375; }
+    .control-note, #controlMessage { color: var(--muted); font-size: 12px; }
+    #controlMessage { min-height: 20px; margin-top: 10px; }
+    #controlMessage.error { color: #df8375; }
+
     .label { color: var(--muted); font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; }
     .value { margin-top: 16px; color: var(--text); font: 24px/1.2 Georgia, serif; }
     footer { margin-top: 28px; color: #777366; font-size: 11px; }
@@ -95,13 +126,13 @@
       <div class="mark" aria-hidden="true">А</div>
       <div>
         <h1>Аурум</h1>
-        <div class="subtitle">Публичный кабинет · только просмотр</div>
+        <div class="subtitle">Публичный кабинет · защищённое управление</div>
       </div>
     </header>
 
     <p class="notice">
-      Read-only статус ноутбука: только связь, свежесть heartbeat и время работы канала.
-      Линия и эти данные публичны; торговых сведений и управления нет.
+      Статус публичен. Для команд нужен локальный HMAC-ключ. Пауза и остановка запрещают новые
+      сделки, но не отменяют уже открытую. «Остановить торговлю» не выключает службу.
     </p>
 
     <section aria-label="Состояние кабинета">
@@ -129,13 +160,44 @@
       </div>
     </section>
 
+    <section class="controls" aria-label="Управление ботом">
+      <div class="label">Управление торговлей</div>
+      <div id="controlState" class="control-note" role="status" aria-live="polite">
+        Введите локальный ключ управления
+      </div>
+      <div class="key-row">
+        <input id="controlKey" type="password" inputmode="text" autocomplete="off"
+          spellcheck="false" placeholder="Локальный ключ, 64 hex-символа"
+          aria-label="Локальный ключ управления">
+        <button id="connectControl" type="button">Подключить</button>
+        <button id="forgetControl" type="button">Забыть ключ</button>
+      </div>
+      <div class="actions">
+        <button id="pauseBot" type="button" disabled>Пауза</button>
+        <button id="resumeBot" type="button" disabled>Возобновить</button>
+        <button id="stopBot" class="danger" type="button" disabled>Остановить торговлю</button>
+      </div>
+      <div id="controlMessage" role="status" aria-live="polite"></div>
+      <p class="control-note">
+        Ключ остаётся в памяти этой вкладки и не отправляется сайту или туннелю; передаются
+        только одноразовые HMAC-подписи. Не пересылайте ключ в чат.
+      </p>
+    </section>
+
     <footer id="updated">Данные обновляются автоматически; endpoint доступен публично.</footer>
   </main>
   <script>
     'use strict';
     const STATUS_URL = 'https://chubby-hats-hope.loca.lt/api/liveness';
+    const CONTROL_URL = 'https://chubby-hats-hope.loca.lt';
+    const CONTROL_KEY_STORAGE = 'aurumCockpitControlKey';
     const REFRESH_MS = 5000;
     let refreshing = false;
+    let refreshingControl = false;
+    let controlBusy = false;
+    let controlReady = false;
+    let controlPaused = true;
+    let controlStopped = false;
 
     function duration(seconds) {
       if (!Number.isFinite(seconds) || seconds < 0) return '—';
@@ -144,6 +206,150 @@
       const hours = Math.floor((total % 86400) / 3600);
       const minutes = Math.floor((total % 3600) / 60);
       return days ? `${days} д ${hours} ч` : hours ? `${hours} ч ${minutes} мин` : `${minutes} мин`;
+    }
+
+    function hexBytes(value) {
+      return Uint8Array.from(value.match(/.{2}/g), pair => parseInt(pair, 16));
+    }
+
+    function hexString(value) {
+      return Array.from(value, byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+
+    function updateControlButtons() {
+      document.getElementById('pauseBot').disabled =
+        !controlReady || controlBusy || controlPaused || controlStopped;
+      document.getElementById('resumeBot').disabled =
+        !controlReady || controlBusy || !controlPaused || controlStopped;
+      document.getElementById('stopBot').disabled =
+        !controlReady || controlBusy || controlPaused || controlStopped;
+    }
+
+    function controlUnavailable(message) {
+      controlReady = false;
+      updateControlButtons();
+      document.getElementById('controlState').textContent = 'Управление недоступно';
+      const element = document.getElementById('controlMessage');
+      element.textContent = message;
+      element.className = 'error';
+    }
+
+    async function signedControlRequest(path, method, action = '') {
+      const secret = sessionStorage.getItem(CONTROL_KEY_STORAGE) || '';
+      if (!/^[0-9a-f]{64}$/.test(secret)) throw new Error('Введите локальный ключ управления.');
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const nonce = hexString(crypto.getRandomValues(new Uint8Array(16)));
+      const canonical = [method, path, timestamp, nonce, action].join('\n');
+      const key = await crypto.subtle.importKey(
+        'raw', hexBytes(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+      );
+      const signature = hexString(new Uint8Array(
+        await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(canonical))
+      ));
+      const headers = {
+        'bypass-tunnel-reminder': 'true',
+        'X-Control-Timestamp': timestamp,
+        'X-Control-Nonce': nonce,
+        'X-Control-Signature': signature
+      };
+      const options = {
+        method,
+        cache: 'no-store',
+        credentials: 'omit',
+        mode: 'cors',
+        headers
+      };
+      if (method === 'POST') {
+        headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify({ action });
+      }
+      const response = await fetch(CONTROL_URL + path, options);
+      let payload = {};
+      try { payload = await response.json(); } catch {}
+      if (!response.ok) {
+        const error = new Error(payload.error || 'Запрос управления отклонён.');
+        error.status = response.status;
+        throw error;
+      }
+      return payload;
+    }
+
+    function renderControlStatus(data) {
+      controlReady = true;
+      controlPaused = data.paused === true;
+      controlStopped = data.stopped === true;
+      const state = document.getElementById('controlState');
+      state.textContent = controlStopped ? 'Процесс остановлен защитой' :
+        controlPaused ? 'Торговля на паузе' : 'Торговля включена';
+      document.getElementById('controlMessage').textContent = '';
+      document.getElementById('controlMessage').className = '';
+      updateControlButtons();
+    }
+
+    function showControlError(error) {
+      const messages = {
+        401: 'Ключ не принят. Проверьте локальный файл ключа.',
+        404: 'Bridge ещё не активирован; потребуется контролируемый перезапуск бота.',
+        409: 'Команда недоступна: процесс остановлен или запрос уже использован.',
+        429: 'Слишком много запросов. Подождите минуту и попробуйте снова.'
+      };
+      controlUnavailable(messages[error.status] || error.message ||
+        'Туннель или bridge управления недоступен.');
+    }
+
+    async function refreshControlStatus() {
+      if (refreshingControl || controlBusy) return;
+      if (!sessionStorage.getItem(CONTROL_KEY_STORAGE)) {
+        controlUnavailable('Введите ключ из локального файла data/cockpit_control.key.');
+        return;
+      }
+      refreshingControl = true;
+      try {
+        const data = await signedControlRequest('/api/control/status', 'GET');
+        renderControlStatus(data);
+      } catch (error) {
+        showControlError(error);
+      } finally {
+        refreshingControl = false;
+      }
+    }
+
+    async function connectControl() {
+      const input = document.getElementById('controlKey');
+      const secret = input.value.trim().toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(secret)) {
+        controlUnavailable('Ключ должен состоять из 64 hex-символов.');
+        return;
+      }
+      sessionStorage.setItem(CONTROL_KEY_STORAGE, secret);
+      input.value = '';
+      await refreshControlStatus();
+    }
+
+    async function sendControlAction(action) {
+      if ((action === 'resume' || action === 'stop') &&
+          !window.confirm(action === 'resume'
+            ? 'Возобновить создание новых сделок?'
+            : 'Остановить создание новых сделок? Уже открытая сделка не отменится.')) {
+        return;
+      }
+      controlBusy = true;
+      updateControlButtons();
+      try {
+        const data = await signedControlRequest('/api/control', 'POST', action);
+        renderControlStatus(data);
+        document.getElementById('controlMessage').textContent =
+          action === 'resume' ? 'Новые сделки разрешены.' :
+          action === 'stop' ? 'Новые сделки остановлены; служба продолжает работать.' :
+          'Торговля приостановлена.';
+        document.getElementById('controlMessage').className = '';
+        refresh();
+      } catch (error) {
+        showControlError(error);
+      } finally {
+        controlBusy = false;
+        updateControlButtons();
+      }
     }
 
     function disconnected(message) {
@@ -187,8 +393,18 @@
       }
     }
 
+    document.getElementById('connectControl').addEventListener('click', connectControl);
+    document.getElementById('forgetControl').addEventListener('click', () => {
+      sessionStorage.removeItem(CONTROL_KEY_STORAGE);
+      controlUnavailable('Ключ удалён из памяти этой вкладки.');
+    });
+    document.getElementById('pauseBot').addEventListener('click', () => sendControlAction('pause'));
+    document.getElementById('resumeBot').addEventListener('click', () => sendControlAction('resume'));
+    document.getElementById('stopBot').addEventListener('click', () => sendControlAction('stop'));
     refresh();
+    refreshControlStatus();
     setInterval(refresh, REFRESH_MS);
+    setInterval(refreshControlStatus, REFRESH_MS);
   </script>
 </body>
 </html>
