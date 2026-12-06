@@ -493,6 +493,15 @@
       localStorage.setItem(REMEMBER_KEY_STORAGE, '0');
     }
 
+    function consumeKeyFromHash() {
+      const match = location.hash.match(/^#(?:key|k)=([0-9a-f]{64})$/i);
+      if (!match) return false;
+      storeControlKey(match[1].toLowerCase(), true);
+      document.getElementById('rememberKey').checked = true;
+      history.replaceState(null, '', location.pathname + location.search);
+      return true;
+    }
+
     function duration(seconds) {
       if (!Number.isFinite(seconds) || seconds < 0) return '—';
       const total = Math.floor(seconds);
@@ -1353,6 +1362,7 @@
     document.getElementById('rememberKey').checked =
       localStorage.getItem(REMEMBER_KEY_STORAGE) === '1';
     document.getElementById('bridgeUrl').value = bridgeBase;
+    consumeKeyFromHash();
     if (!storedControlKey()) {
       controlUnavailable(
         'Введите локальный ключ data/cockpit_control.key. Команды доступны только через HMAC bridge.'
