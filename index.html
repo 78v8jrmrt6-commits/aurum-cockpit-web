@@ -748,7 +748,7 @@
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
       try {
-        const response = await fetch(BRIDGE_DISCOVERY_URL, {
+        const response = await fetch(BRIDGE_DISCOVERY_URL + '?cb=' + Date.now(), {
           cache: 'no-store',
           credentials: 'omit',
           mode: 'cors',
