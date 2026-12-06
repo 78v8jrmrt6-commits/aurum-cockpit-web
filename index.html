@@ -442,7 +442,7 @@
     const BRIDGE_URL_STORAGE = 'aurumCockpitBridgeUrl';
     const CONTROL_KEY_STORAGE = 'aurumCockpitControlKey';
     const REMEMBER_KEY_STORAGE = 'aurumCockpitRememberKey';
-    const DISCOVERY_RETRY_MS = 60000;
+    const DISCOVERY_RETRY_MS = 20000;
     let bridgeBase = normalizeBridgeUrl(localStorage.getItem(BRIDGE_URL_STORAGE) || DEFAULT_BRIDGE_URL) || DEFAULT_BRIDGE_URL;
     const STATUS_POLL_MS = 10000;
     const OVERVIEW_POLL_MS = 20000;
@@ -823,6 +823,7 @@
           if (changed) {
             document.getElementById('updated').textContent =
               `Адрес bridge обновлён автоматически: ${bridgeBase}. Переподключаемся…`;
+            setTimeout(() => refresh(), 300);
           }
         });
       } finally {
