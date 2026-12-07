@@ -609,28 +609,24 @@
       const signature = hexString(new Uint8Array(
         await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(canonical))
       ));
-      const headers = {
-        'bypass-tunnel-reminder': 'true',
-        'X-Control-Timestamp': timestamp,
-        'X-Control-Nonce': nonce,
-        'X-Control-Signature': signature
-      };
+      // Подпись в query, тело POST — text/plain: браузер не делает CORS-preflight,
+      // который ломают бесплатные туннели (Pinggy/Serveo).
+      const query = new URLSearchParams({ ts: timestamp, nonce, sig: signature }).toString();
       const options = {
         method,
         cache: 'no-store',
         credentials: 'omit',
-        mode: 'cors',
-        headers
+        mode: 'cors'
       };
       if (method === 'POST') {
-        headers['Content-Type'] = 'application/json';
+        options.headers = { 'Content-Type': 'text/plain;charset=UTF-8' };
         options.body = JSON.stringify({ action });
       }
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
       options.signal = controller.signal;
       try {
-        const response = await fetch(bridgeBase + path, options);
+        const response = await fetch(bridgeBase + path + '?' + query, options);
         let payload = {};
         try {
           payload = await response.json();
@@ -677,9 +673,14 @@
         409: 'Команда отклонена: бот остановлен защитой и требует перезапуска службы.',
         429: 'Слишком много запросов. Подождите минуту и попробуйте снова.'
       };
-      const responseMessage = error.code === 'replayed_request'
-        ? 'Подпись уже использована. Повторите запрос.'
-        : '';
+      const responseMessage =
+        error.code === 'stale_signature'
+          ? 'Время на телефоне отличается от сервера больше чем на 5 минут. Включите автоматическую синхронизацию времени и повторите.'
+          : error.code === 'replayed_request'
+          ? 'Подпись уже использована. Повторите запрос.'
+          : error.code === 'invalid_signature'
+          ? 'Ключ не принят. Проверьте, что отсканирован свежий QR или вставлен правильный локальный ключ.'
+          : '';
       const message = responseMessage || messages[error.status] || error.message ||
         'Туннель или bridge управления недоступен.';
       controlUnavailable(message, ![401, 403, 404].includes(error.status));
@@ -794,7 +795,6 @@
           cache: 'no-store',
           credentials: 'omit',
           mode: 'cors',
-          headers: { 'bypass-tunnel-reminder': 'true' },
           signal: controller.signal
         });
         return live.ok;
@@ -846,7 +846,6 @@
           cache: 'no-store',
           credentials: 'omit',
           mode: 'cors',
-          headers: { 'bypass-tunnel-reminder': 'true' },
           signal: controller.signal
         });
         if (!response.ok) throw new Error('HTTP ' + response.status);
