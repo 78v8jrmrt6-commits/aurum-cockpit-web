@@ -987,10 +987,12 @@
       document.getElementById('statOpen').textContent = open;
     }
 
-    function strategyTag(tag) {
+    function strategyTag(tag, mode) {
+      if (mode === 'shadow') return ['Только тени', 'neutral'];
+      if (mode === 'invert') return ['Инверсия', 'neutral'];
       if (tag === 'ban') return ['Запрещена', 'negative'];
       if (tag === 'rehab') return ['Реабилитация', 'neutral'];
-      return ['Работает', 'positive'];
+      return ['Реал', 'positive'];
     }
 
     function renderStrategies(rows) {
@@ -999,7 +1001,7 @@
       const list = Array.isArray(rows) ? rows : [];
       for (const strategy of list) {
         const row = document.createElement('tr');
-        const [tag, tagClass] = strategyTag(strategy.tag);
+        const [tag, tagClass] = strategyTag(strategy.tag, strategy.mode);
         tableCell(row, strategy.name);
         tableCell(row, Number.isFinite(strategy.stake) ? formatMoney(strategy.stake) : '—');
         tableCell(row, formatPercent(strategy.real_win_rate));
@@ -1406,11 +1408,12 @@
       localStorage.getItem(REMEMBER_KEY_STORAGE) === '1';
     document.getElementById('bridgeUrl').value = bridgeBase;
     consumeBridgeFromQuery();
+    const keyWasInHash = /^#(?:key|k)=/i.test(location.hash);
     consumeKeyFromHash();
     if (!storedControlKey()) {
-      controlUnavailable(
-        'Введите локальный ключ data/cockpit_control.key. Команды доступны только через HMAC bridge.'
-      );
+      controlUnavailable(keyWasInHash
+        ? 'Ключ в ссылке повреждён: после #key= должно быть ровно 64 hex-символа. Скопируйте ссылку целиком или вставьте ключ вручную.'
+        : 'Ключ не найден: ссылка открыта без части #key=… Скопируйте её целиком (адрес + #key=…) или вставьте ключ вручную.');
     }
     (async () => {
       await discoverBridgeUrl();
