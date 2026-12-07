@@ -439,6 +439,7 @@
     'use strict';
     const DEFAULT_BRIDGE_URL = 'https://5c8094cfa3839724-185-219-84-102.serveousercontent.com';
     const BRIDGE_DISCOVERY_URL = 'https://gist.githubusercontent.com/78v8jrmrt6-commits/59cbc01d0bef33cc0ce1837adb60b803/raw/bridge-url.txt';
+    const BRIDGE_FILE_URL = new URL('bridge.txt', location.href).href;
     const BRIDGE_URL_STORAGE = 'aurumCockpitBridgeUrl';
     const CONTROL_KEY_STORAGE = 'aurumCockpitControlKey';
     const REMEMBER_KEY_STORAGE = 'aurumCockpitRememberKey';
@@ -766,48 +767,59 @@
 
     let lastDiscoveryAt = 0;
 
-    async function discoverBridgeUrl() {
-      if (Date.now() - lastDiscoveryAt < DISCOVERY_RETRY_MS) return false;
-      lastDiscoveryAt = Date.now();
+    async function fetchBridgeCandidate(source) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
       try {
-        const response = await fetch(BRIDGE_DISCOVERY_URL + '?cb=' + Date.now(), {
+        const response = await fetch(source + (source.includes('?') ? '&' : '?') + 'cb=' + Date.now(), {
           cache: 'no-store',
           credentials: 'omit',
           mode: 'cors',
           signal: controller.signal
         });
-        if (!response.ok) return false;
-        const value = normalizeBridgeUrl((await response.text()).trim());
-        if (!value || value === bridgeBase) return false;
-        // Gist мог не обновиться после перезапуска туннеля. Не ломаем рабочий
-        // адрес: переключаемся только на тот, который уже отвечает.
-        const probe = new AbortController();
-        const probeTimer = setTimeout(() => probe.abort(), REQUEST_TIMEOUT_MS);
-        try {
-          const live = await fetch(value + '/api/liveness', {
-            cache: 'no-store',
-            credentials: 'omit',
-            mode: 'cors',
-            headers: { 'bypass-tunnel-reminder': 'true' },
-            signal: probe.signal
-          });
-          if (!live.ok) return false;
-        } catch (error) {
-          return false;
-        } finally {
-          clearTimeout(probeTimer);
-        }
-        localStorage.setItem(BRIDGE_URL_STORAGE, value);
-        document.getElementById('bridgeUrl').value = value;
-        bridgeBase = value;
-        return true;
+        if (!response.ok) return '';
+        return normalizeBridgeUrl((await response.text()).trim());
+      } catch (error) {
+        return '';
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    async function bridgeResponds(value) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        const live = await fetch(value + '/api/liveness', {
+          cache: 'no-store',
+          credentials: 'omit',
+          mode: 'cors',
+          headers: { 'bypass-tunnel-reminder': 'true' },
+          signal: controller.signal
+        });
+        return live.ok;
       } catch (error) {
         return false;
       } finally {
         clearTimeout(timeout);
       }
+    }
+
+    async function discoverBridgeUrl() {
+      if (Date.now() - lastDiscoveryAt < DISCOVERY_RETRY_MS) return false;
+      lastDiscoveryAt = Date.now();
+      // Сначала свой файл на GitHub Pages (работает, даже если gist заблокирован),
+      // затем gist. Переключаемся только на адрес, который уже отвечает.
+      for (const source of [BRIDGE_FILE_URL, BRIDGE_DISCOVERY_URL]) {
+        const value = await fetchBridgeCandidate(source);
+        if (!value || value === bridgeBase) continue;
+        if (!(await bridgeResponds(value))) continue;
+        localStorage.setItem(BRIDGE_URL_STORAGE, value);
+        document.getElementById('bridgeUrl').value = value;
+        bridgeBase = value;
+        return true;
+      }
+      return false;
     }
 
     function disconnected(message) {
