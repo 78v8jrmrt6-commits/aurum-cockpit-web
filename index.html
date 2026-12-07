@@ -437,7 +437,7 @@
   </main>
   <script>
     'use strict';
-    const DEFAULT_BRIDGE_URL = 'https://golden-reflected-textiles-paths.trycloudflare.com';
+    const DEFAULT_BRIDGE_URL = 'https://5c8094cfa3839724-185-219-84-102.serveousercontent.com';
     const BRIDGE_DISCOVERY_URL = 'https://gist.githubusercontent.com/78v8jrmrt6-commits/59cbc01d0bef33cc0ce1837adb60b803/raw/bridge-url.txt';
     const BRIDGE_URL_STORAGE = 'aurumCockpitBridgeUrl';
     const CONTROL_KEY_STORAGE = 'aurumCockpitControlKey';
@@ -446,7 +446,7 @@
     let bridgeBase = normalizeBridgeUrl(localStorage.getItem(BRIDGE_URL_STORAGE) || DEFAULT_BRIDGE_URL) || DEFAULT_BRIDGE_URL;
     const STATUS_POLL_MS = 10000;
     const OVERVIEW_POLL_MS = 20000;
-    const REQUEST_TIMEOUT_MS = 2500;
+    const REQUEST_TIMEOUT_MS = 8000;
     const RETRY_BASE_MS = 5000;
     const RETRY_MAX_MS = 15000;
     let refreshing = false;
@@ -491,6 +491,21 @@
       sessionStorage.removeItem(CONTROL_KEY_STORAGE);
       localStorage.removeItem(CONTROL_KEY_STORAGE);
       localStorage.setItem(REMEMBER_KEY_STORAGE, '0');
+    }
+
+    function consumeBridgeFromQuery() {
+      const params = new URLSearchParams(location.search);
+      const raw = params.get('bridge');
+      if (!raw) return false;
+      params.delete('bridge');
+      const search = params.toString();
+      history.replaceState(null, '', location.pathname + (search ? '?' + search : '') + location.hash);
+      const value = normalizeBridgeUrl(raw);
+      if (!value) return false;
+      bridgeBase = value;
+      localStorage.setItem(BRIDGE_URL_STORAGE, value);
+      document.getElementById('bridgeUrl').value = value;
+      return true;
     }
 
     function consumeKeyFromHash() {
@@ -765,10 +780,27 @@
         });
         if (!response.ok) return false;
         const value = normalizeBridgeUrl((await response.text()).trim());
-        if (!value) return false;
+        if (!value || value === bridgeBase) return false;
+        // Gist мог не обновиться после перезапуска туннеля. Не ломаем рабочий
+        // адрес: переключаемся только на тот, который уже отвечает.
+        const probe = new AbortController();
+        const probeTimer = setTimeout(() => probe.abort(), REQUEST_TIMEOUT_MS);
+        try {
+          const live = await fetch(value + '/api/liveness', {
+            cache: 'no-store',
+            credentials: 'omit',
+            mode: 'cors',
+            headers: { 'bypass-tunnel-reminder': 'true' },
+            signal: probe.signal
+          });
+          if (!live.ok) return false;
+        } catch (error) {
+          return false;
+        } finally {
+          clearTimeout(probeTimer);
+        }
         localStorage.setItem(BRIDGE_URL_STORAGE, value);
         document.getElementById('bridgeUrl').value = value;
-        if (value === bridgeBase) return false;
         bridgeBase = value;
         return true;
       } catch (error) {
@@ -1362,6 +1394,7 @@
     document.getElementById('rememberKey').checked =
       localStorage.getItem(REMEMBER_KEY_STORAGE) === '1';
     document.getElementById('bridgeUrl').value = bridgeBase;
+    consumeBridgeFromQuery();
     consumeKeyFromHash();
     if (!storedControlKey()) {
       controlUnavailable(
