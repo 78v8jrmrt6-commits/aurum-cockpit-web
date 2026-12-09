@@ -446,8 +446,10 @@
     const DISCOVERY_RETRY_MS = 20000;
     let bridgeBase = normalizeBridgeUrl(localStorage.getItem(BRIDGE_URL_STORAGE) || DEFAULT_BRIDGE_URL) || DEFAULT_BRIDGE_URL;
     const STATUS_POLL_MS = 10000;
-    const OVERVIEW_POLL_MS = 20000;
-    const REQUEST_TIMEOUT_MS = 8000;
+    const OVERVIEW_POLL_MS = 10000;
+    // 6 с: мёртвый Serveo не должен держать телефон в «загрузке» по 8–24 с.
+    const REQUEST_TIMEOUT_MS = 6000;
+    const DISCOVERY_TIMEOUT_MS = 3500;
     const RETRY_BASE_MS = 5000;
     const RETRY_MAX_MS = 15000;
     let refreshing = false;
@@ -729,7 +731,8 @@
       input.value = '';
       clearTimeout(controlTimer);
       clearTimeout(overviewTimer);
-      if (await refreshControlStatus()) await refreshOverview();
+      // /api/overview сразу отдаёт и статус управления, и баланс, и guard.
+      await refreshOverview();
     }
 
     async function sendControlAction(action) {
@@ -762,7 +765,6 @@
       } finally {
         controlBusy = false;
         updateControlButtons();
-        scheduleControlPoll(STATUS_POLL_MS);
       }
     }
 
@@ -770,7 +772,7 @@
 
     async function fetchBridgeCandidate(source) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      const timeout = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
       try {
         const response = await fetch(source + (source.includes('?') ? '&' : '?') + 'cb=' + Date.now(), {
           cache: 'no-store',
@@ -789,7 +791,7 @@
 
     async function bridgeResponds(value) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      const timeout = setTimeout(() => controller.abort(), DISCOVERY_TIMEOUT_MS);
       try {
         const live = await fetch(value + '/api/liveness', {
           cache: 'no-store',
@@ -808,18 +810,23 @@
     async function discoverBridgeUrl() {
       if (Date.now() - lastDiscoveryAt < DISCOVERY_RETRY_MS) return false;
       lastDiscoveryAt = Date.now();
-      // Сначала свой файл на GitHub Pages (работает, даже если gist заблокирован),
-      // затем gist. Переключаемся только на адрес, который уже отвечает.
-      for (const source of [BRIDGE_FILE_URL, BRIDGE_DISCOVERY_URL]) {
-        const value = await fetchBridgeCandidate(source);
-        if (!value || value === bridgeBase) continue;
-        if (!(await bridgeResponds(value))) continue;
-        localStorage.setItem(BRIDGE_URL_STORAGE, value);
-        document.getElementById('bridgeUrl').value = value;
-        bridgeBase = value;
-        return true;
-      }
-      return false;
+      // Свой файл на Pages и gist — ПАРАЛЛЕЛЬНО (раньше два таймаута по 8 с
+      // складывались, и мобильный сайт выглядел зависшим). Переключаемся только
+      // на адрес, который уже отвечает; кандидатов проверяем тоже параллельно.
+      const sources = await Promise.all([
+        fetchBridgeCandidate(BRIDGE_FILE_URL),
+        fetchBridgeCandidate(BRIDGE_DISCOVERY_URL)
+      ]);
+      const candidates = [...new Set(sources.filter(value => value && value !== bridgeBase))];
+      if (!candidates.length) return false;
+      const checks = await Promise.all(candidates.map(async value =>
+        (await bridgeResponds(value)) ? value : ''));
+      const live = checks.find(Boolean);
+      if (!live) return false;
+      localStorage.setItem(BRIDGE_URL_STORAGE, live);
+      document.getElementById('bridgeUrl').value = live;
+      bridgeBase = live;
+      return true;
     }
 
     function disconnected(message) {
@@ -830,6 +837,21 @@
         ? `Последний успешный ответ: ${formatTime(lastLivenessAt)}${lastLivenessLatency == null ? '' : ` · RTT ${lastLivenessLatency} мс`}`
         : 'Успешного ответа ещё не было.';
       document.getElementById('updated').textContent = `${message} ${lastSuccess}`;
+    }
+
+    function applyLiveness(data, started) {
+      const age = data.heartbeat_age == null ? null : Number(data.heartbeat_age);
+      const fresh = data.connected === true && Number.isFinite(age) && age < 30;
+      document.getElementById('status').className = 'status ' + (fresh ? 'online' : 'offline');
+      document.getElementById('statusText').textContent = fresh ? 'СВЯЗЬ АКТИВНА' : 'НЕТ СВЯЗИ';
+      document.getElementById('connection').textContent = fresh ? 'Подключено' : 'Heartbeat устарел';
+      document.getElementById('heartbeat').textContent = age == null ? 'Нет сигнала' : `${Math.floor(age)} с назад`;
+      document.getElementById('uptime').textContent = duration(Number(data.uptime_sec));
+      lastLivenessAt = Date.now();
+      lastLivenessLatency = Math.round(performance.now() - started);
+      document.getElementById('updated').textContent =
+        `Обновлено: ${formatTime(Number(data.epoch) * 1000)} · RTT ${lastLivenessLatency} мс`;
+      return fresh;
     }
 
     async function refresh() {
@@ -849,18 +871,7 @@
           signal: controller.signal
         });
         if (!response.ok) throw new Error('HTTP ' + response.status);
-        const data = await response.json();
-        const age = data.heartbeat_age == null ? null : Number(data.heartbeat_age);
-        const fresh = data.connected === true && Number.isFinite(age) && age < 30;
-        document.getElementById('status').className = 'status ' + (fresh ? 'online' : 'offline');
-        document.getElementById('statusText').textContent = fresh ? 'СВЯЗЬ АКТИВНА' : 'НЕТ СВЯЗИ';
-        document.getElementById('connection').textContent = fresh ? 'Подключено' : 'Heartbeat устарел';
-        document.getElementById('heartbeat').textContent = age == null ? 'Нет сигнала' : `${Math.floor(age)} с назад`;
-        document.getElementById('uptime').textContent = duration(Number(data.uptime_sec));
-        lastLivenessAt = Date.now();
-        lastLivenessLatency = Math.round(performance.now() - started);
-        document.getElementById('updated').textContent =
-          `Обновлено: ${formatTime(Number(data.epoch) * 1000)} · RTT ${lastLivenessLatency} мс`;
+        applyLiveness(await response.json(), started);
         livenessFailures = 0;
         succeeded = true;
       } catch (error) {
@@ -1125,6 +1136,11 @@
       try {
         const data = await signedControlRequest('/api/overview', 'GET');
         if (data.connected !== true) throw new Error('Локальное состояние недоступно.');
+        // Один запрос /api/overview теперь заменяет три поллинга: в нём есть
+        // heartbeat, paused/stopped и guard. Телефон не захлёбывается запросами.
+        applyLiveness(data, started);
+        renderControlStatus(data);
+        livenessFailures = 0;
         document.getElementById('currentBalance').textContent =
           Number.isFinite(data.current_balance) ? formatMoney(data.current_balance) : 'Недоступно';
         document.getElementById('totalPnl').textContent =
@@ -1153,14 +1169,24 @@
           retryAllowed = false;
         } else {
           overviewFailures += 1;
+          livenessFailures += 1;
           const delay = retryDelay(overviewFailures);
           const message = `${error.message || 'Нет ответа от tunnel/bridge.'} Повтор через ${Math.ceil(delay / 1000)} с.`;
+          disconnected(message);
           if (overviewLoaded) {
             document.getElementById('dataNotice').textContent =
               `${message} Отображаются последние данные от ${formatTime(lastOverviewAt)}.`;
           } else {
             renderOverviewUnavailable(message);
           }
+          // Мёртвый Serveo: ищем новый адрес сразу, а не ждём отдельный liveness.
+          discoverBridgeUrl().then(changed => {
+            if (changed) {
+              document.getElementById('updated').textContent =
+                `Адрес bridge обновлён автоматически: ${bridgeBase}. Переподключаемся…`;
+              setTimeout(() => refreshOverview(), 300);
+            }
+          });
         }
       } finally {
         refreshingOverview = false;
@@ -1383,9 +1409,10 @@
       clearTimeout(livenessTimer);
       clearTimeout(controlTimer);
       clearTimeout(overviewTimer);
-      await refresh();
       if (storedControlKey()) {
-        if (await refreshControlStatus()) await refreshOverview();
+        await refreshOverview();
+      } else {
+        await refresh();
       }
     });
     document.getElementById('forgetControl').addEventListener('click', () => {
@@ -1416,10 +1443,12 @@
         : 'Ключ не найден: ссылка открыта без части #key=… Скопируйте её целиком (адрес + #key=…) или вставьте ключ вручную.');
     }
     (async () => {
-      await discoverBridgeUrl();
-      await refresh();
+      // С ключом один запрос /api/overview заменяет liveness + control + overview.
       if (storedControlKey()) {
-        if (await refreshControlStatus()) await refreshOverview();
+        await refreshOverview();
+      } else {
+        await discoverBridgeUrl();
+        await refresh();
       }
     })();
   </script>
